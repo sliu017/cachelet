@@ -5,7 +5,7 @@
 asan.txt
 benchmarks.txt
 
-/benchmarks/data
+/benchmarks/benchmarks
 
 /traces/prod
 /result

@@ -1,6 +1,7 @@
 # compares cachelet against libCacheSim, which also implements a policy harness
 # usage: scripts/compare_policy_harness.sh <policy> [sizes...]
 #        scripts/compare_policy_harness.sh mrc <keys-file> <trace-name>   (miss-ratio curves, all policies)
+# example: scripts/compare_policy_harness.sh mrc traces/prod/msr_hm_0_keys.txt msr_hm_0
 set -euo pipefail
 
 LIBCACHESIM_DIR="${LIBCACHESIM_DIR:-../libCacheSim}"   # override with an env var
@@ -16,7 +17,7 @@ LCS_TRACE="${LCS_TRACE:-traces/prod/twitter52.lcs}"
 if [[ "${1:-}" == "mrc" ]]; then
   keys_file="$2"
   trace_name="$3"
-  out="${MRC_OUT:-benchmarks/mrc.csv}"
+  out="${MRC_OUT:-benchmarks/miss-ratio-data/mrc.csv}"
   policies=(lru fifo sieve s3fifov0 approx-lru belady)
   fractions=(0.001 0.01 0.05 0.1 0.5)
 

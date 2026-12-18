@@ -49,7 +49,7 @@ def load_results(paths):
 
 def main():
     parser = argparse.ArgumentParser(description="Summarize bench.sh results")
-    parser.add_argument("paths", nargs="*", default=["benchmarks/data"],
+    parser.add_argument("paths", nargs="*", default=["benchmarks/benchmarks"],
                         help="CSV files and/or directories of CSVs (default: benchmarks/data)")
     parser.add_argument("--labels", nargs="+", help="only include these labels")
     parser.add_argument("--baseline", help="label to compare the others against")
