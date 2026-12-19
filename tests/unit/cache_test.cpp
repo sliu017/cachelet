@@ -189,6 +189,47 @@ TEST(CacheTest, SetKeyWithNoTTLOverridesTTL){
     EXPECT_EQ(result, "Lima");   
 }
 
+// --------------- Replication Tests ---------------
+TEST(CacheTest, PromotionToLeaderEvicts){
+    Cachelet::LruPolicy p;
+    Cachelet::Cache cache(p, 3);
+    (void)cache.set_node_role(Cachelet::Cache::NodeRole::Follower);
+    cache.set("Jamaica", "Kingston");
+    cache.set("Canada", "Ottawa");
+    cache.set("Saudi Arabia", "Riyadh");
+    cache.set("Yemen", "Sanaa");
+    cache.set("Eritrea", "Asmara");
+    EXPECT_EQ(cache.size(), 5u);
+    std::vector<std::string> evicted = cache.set_node_role(Cachelet::Cache::NodeRole::Leader);
+    EXPECT_EQ(cache.size(), 3u);
+    EXPECT_EQ(evicted, std::vector<std::string>({"Jamaica", "Canada"}));
+}
+
+TEST(CacheTest, SetToSameRoleEvictsNothing){
+    Cachelet::LruPolicy p;
+    Cachelet::Cache cache(p, 3);
+    (void)cache.set_node_role(Cachelet::Cache::NodeRole::Follower);
+    cache.set("Jamaica", "Kingston");
+    cache.set("Canada", "Ottawa");
+    cache.set("Saudi Arabia", "Riyadh");
+    cache.set("Yemen", "Sanaa");
+    cache.set("Eritrea", "Asmara");
+    EXPECT_EQ(cache.size(), 5u);
+    std::vector<std::string> evicted = cache.set_node_role(Cachelet::Cache::NodeRole::Follower);
+    EXPECT_EQ(cache.size(), 5u);
+    EXPECT_EQ(evicted, std::vector<std::string>({}));
+}
+
+TEST(CacheTest, ExpiredGetOnFollowerReturnsNull){
+    Cachelet::LruPolicy p;
+    Cachelet::Cache cache(p, 1);
+    (void)cache.set_node_role(Cachelet::Cache::NodeRole::Follower);
+    cache.set("Honduras", "Tegucigalpa", 10ms);
+    cache.set("Uzbekistan", "Tashkent");
+    std::this_thread::sleep_for(15ms);
+    EXPECT_EQ(cache.get("Honduras"), std::nullopt);
+    EXPECT_EQ(cache.size(), 2u);
+}
 
 // Uncomment to check ASan's presence on running the test suite.
 // TEST(ASanTest, CheckASanPresence){
