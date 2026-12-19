@@ -26,6 +26,7 @@ add_library(cachelet
     src/resp.cpp
     src/dispatch.cpp
     src/aof.cpp
+    src/replog.cpp
     src/eviction_policy.cpp
     src/policies/lru_policy.cpp 
     src/policies/fifo_policy.cpp
