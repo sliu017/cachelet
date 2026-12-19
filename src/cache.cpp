@@ -44,6 +44,7 @@ std::optional<std::string> Cachelet::Cache::set_helper(std::string const &key, s
             // key exists, but is expired
             key_to_entry.erase(key); // remove expired key from our map
             policy.on_remove(key, Cachelet::EvictionPolicy::RemoveReason::expired); // policy hook for removing a key
+            
             // DON'T RETURN, we will treat the key as if it's an entirely new key in the logic outside this if statement
         } else {
             // key exists and has not expired
@@ -63,7 +64,7 @@ std::optional<std::string> Cachelet::Cache::set_helper(std::string const &key, s
         .expire_time = new_expire_time
     };
     std::optional<std::string> key_to_erase = std::nullopt;
-    if(this->size() >= this->MAX_ENTRIES){
+    if(this->size() >= this->MAX_ENTRIES && role == NodeRole::Leader){
         // max size reached, evict victim key based on policy
         key_to_erase = policy.victim();
         key_to_entry.erase(*key_to_erase);
@@ -82,10 +83,12 @@ std::optional<std::string> Cachelet::Cache::get(std::string const &key){
     auto it = key_to_entry.find(key);
     if(it != key_to_entry.end()){
         if(it->second.expire_time != std::nullopt &&
-        std::chrono::steady_clock::now() >= it->second.expire_time){
-            key_to_entry.erase(it);
-            policy.on_remove(key, Cachelet::EvictionPolicy::RemoveReason::expired);
-            return std::nullopt;
+        std::chrono::steady_clock::now() >= it->second.expire_time){ // key is expired
+            if(role == NodeRole::Leader){
+                key_to_entry.erase(it);
+                policy.on_remove(key, Cachelet::EvictionPolicy::RemoveReason::expired);
+            }
+            return std::nullopt; // Followers should still return the null response to reflect expired key
         }
         policy.on_access(key);
         return it->second.value;
@@ -129,8 +132,9 @@ std::vector<std::string> Cachelet::Cache::set_node_role(Cachelet::Cache::NodeRol
         // demotion
         // might need additional logic later?
         role = NodeRole::Follower;
-        return std::vector<std::string>();
     }
+    // cases where new and old status are the same collapse here as well
+    return std::vector<std::string>();
     
 } 
 
@@ -139,7 +143,8 @@ std::vector<std::string> Cachelet::Cache::evict_all_over_capacity(){
     while(size() > MAX_ENTRIES){
         std::string key = policy.victim();
         evicted_keys.push_back(key);
-        del(key);
+        key_to_entry.erase(key);
+        policy.on_remove(key, Cachelet::EvictionPolicy::RemoveReason::evicted);
     }
     return evicted_keys;
 }
