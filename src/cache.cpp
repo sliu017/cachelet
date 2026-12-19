@@ -119,4 +119,28 @@ void Cachelet::Cache::for_each(const std::function<void (const std::string &key,
     }       
 }
 
+std::vector<std::string> Cachelet::Cache::set_node_role(Cachelet::Cache::NodeRole new_status){  // handles both promotion and demotion
+    
+    if(new_status == NodeRole::Leader && role == NodeRole::Follower){
+        // promotion
+        role = NodeRole::Leader;
+        return evict_all_over_capacity();
+    } else if(new_status == NodeRole::Follower && role == NodeRole::Leader){
+        // demotion
+        // might need additional logic later?
+        role = NodeRole::Follower;
+        return std::vector<std::string>();
+    }
+    
+} 
+
+std::vector<std::string> Cachelet::Cache::evict_all_over_capacity(){
+    std::vector<std::string> evicted_keys;
+    while(size() > MAX_ENTRIES){
+        std::string key = policy.victim();
+        evicted_keys.push_back(key);
+        del(key);
+    }
+    return evicted_keys;
+}
 
