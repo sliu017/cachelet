@@ -16,13 +16,13 @@ namespace Cachelet {
     class RepLog {
         // Must keep its commands indexed so that replicas know at what point in the log they have reached
         public:
-        explicit RepLog(std::size_t BUFFER_SIZE); // construct with max buffer size parameter
-        void add_to_buffer(std::string command); // add a command to the buffer
+        explicit RepLog(std::size_t BUFFER_SIZE_PARAM); // construct with max buffer size parameter
+        void add_to_buffer(const std::string &command); // add a command to the buffer
 
         enum class AccessResult {Trimmed, // e.g. index < total_trimmed, we have already trimmed that value
-                                 Received, // index is valid and we can send the string there back
+                                 Accessed, // index is valid and we can send the string there back
                                  NotWritten}; // e.g. index is at a position not yet written to, so our replica is caught up
-        std::pair<AccessResult, std::optional<std::string>> access_at_index(std::size_t index); 
+        std::pair<AccessResult, std::optional<std::string>> const access_at_index(std::size_t index); 
             // handles accesses w.r.t the possibility that we've trimmed and shifted indices
 
 
