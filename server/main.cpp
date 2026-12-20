@@ -3,6 +3,7 @@
 #include "cachelet/resp.hpp"
 #include "cachelet/aof.hpp"
 #include "cachelet/eviction_policy.hpp"
+#include "cachelet/replog.hpp"
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -27,14 +28,17 @@
 
 using namespace Cachelet;
 
+// struct representing a client who has made a connection
 struct Client {
-    std::string input_buffer;
-    std::string output_buffer;
-    bool remove_after_send = false;
+    std::string input_buffer; // strings sent from client to server, e.g. input from the server's POV
+    std::string output_buffer; // strings that the server sends to client, output from server's POV
+    bool remove_after_send = false; // should this client's connection be removed after the server sends output?
+        // set to true if it has no more input to offer, or its input has an error
 };
 
 namespace {
     
+// helper method to convert a string to lowercase
 void to_lower_string(std::string &str){
     for(char &c : str){
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); 
@@ -99,7 +103,7 @@ bool handle_send(int epfd, int client_sock, Client &client){
 
 // Returns false if we encounter a fatal error, incomplete sends are now fine
 // Note that false return immediately leads to the client being removed, so if there's any pending output, we should return true
-bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<AOF> &aof){
+bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<AOF> &aof, RepLog &rep_log){
     if(client.remove_after_send){ // generally indicates a connection that should be closed as soon as we can send its output
         client.input_buffer.clear();
         return true;
@@ -136,9 +140,7 @@ bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<A
         } else if(parse_result.status == resp::Status::Incomplete){
             break; // need to receive more bytes
         } else {
-            std::string dispatch_result = (aof == std::nullopt) ?
-            Cachelet::dispatch(cache, parse_result.command) :
-            Cachelet::dispatch(cache, *aof, parse_result.command);
+            std::string dispatch_result = Cachelet::dispatch(cache, aof ? &*aof : nullptr, rep_log, parse_result.command);
             // add to this client's "pending" output
             client.output_buffer.append(dispatch_result);
             client.input_buffer.erase(0, parse_result.bytes_consumed);
@@ -149,6 +151,7 @@ bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<A
 
 }
 
+// put a socket into nonblocking mode while preserving other flags
 bool set_nonblocking(int fd){
     int flags = fcntl(fd, F_GETFL, 0);
     if(flags == -1){
@@ -179,8 +182,13 @@ int main(int argc, char* argv[]){
     bool aof = false;
     std::string aof_policy_string = "everysec";
     std::optional<Cachelet::AOF::Policy> aof_policy = Cachelet::AOF::Policy::everysec;
-    std::string aof_filename = "cachelet.aof";
+    std::string aof_filename = "cachelet.aof"; // file name to be referenced as the AOF log
+
+    // replication log byte limit before it begins trimming from the front
+    std::size_t REP_LOG_BUFFER_SIZE = 1024*1024; // 1 MB
+
     int port = 6379; // default port, we will accept a flag too
+
     std::size_t max_entries = std::numeric_limits<std::size_t>::max();
     std::size_t rewrite_size = Cachelet::AOF::DEFAULT_MIN_REWRITE_SIZE;
     std::string policy_name = "lru"; // default behavior is LRU
@@ -300,13 +308,40 @@ int main(int argc, char* argv[]){
                 return 1;
             }
            policy_name = argv[++i];    
+        } else if(flag == "--repl-backlog-size"){
+            if(i + 1 >= argc){
+                std::cerr << "--repl-backlog-size needs a value!\n";
+                return 1;
+            }
+            std::string rep_log_buffer_size_string = argv[++i];
+            try {
+                std::size_t parsed_count = 0;
+                long long raw_replog_size = std::stoll(rep_log_buffer_size_string, &parsed_count); // make sure we pass into a signed long long
+                if(parsed_count != rep_log_buffer_size_string.size()){
+                    std::cerr << "error reading --repl-backlog-size value\n";
+                    return 1;
+                }
+                if(raw_replog_size <= 0){
+                    std::cerr << "replication log size should be an integer greater than 0\n";
+                    return 1;
+                }
+                REP_LOG_BUFFER_SIZE = static_cast<std::size_t>(raw_replog_size);
+            } catch (const std::invalid_argument &e){ // not convertible into a long long
+                std::cerr << "replication log size should be an integer greater than 0\n";
+                return 1;
+            } catch(const std::out_of_range &e){ // doesnt fit into a long long
+                std::cerr << "replication log size should be an integer greater than 0\n";
+                return 1;
+            }
         } else {
             std::cerr << "flag not recognized!\n";
             return 1;
         }
     }
 
-    std::unique_ptr<EvictionPolicy> p;
+    std::unique_ptr<EvictionPolicy> p; // create policy pointer
+    Cachelet::RepLog rep_log(REP_LOG_BUFFER_SIZE); // create replication log object
+
     try {
         // we explicitly reject belady since it's an offline-only policy not to be used in production
         if(policy_name == "belady"){
@@ -328,6 +363,8 @@ int main(int argc, char* argv[]){
         perror("socket");
         return 1;
     }
+    
+    // allow reuse of PORT (= 6379, subject to change) immediately after a restart, otherwise system holds it for ~1 min
     int yes_option = 1;
     if(setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes_option, sizeof(yes_option)) == -1){
         perror("setsockopt");
@@ -335,17 +372,20 @@ int main(int argc, char* argv[]){
         return 1;
     }
 
+    // for a given port, we listen on every address
     struct sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = INADDR_ANY;
-    address.sin_port = htons(port);
+    address.sin_port = htons(port); // use network byte order
 
+    // for connections arriving at PORT, associate them with this socket
     if(bind(sock, (struct sockaddr*)&address, sizeof(address)) == -1){
         perror("bind");
         close(sock);
         return 1;
     }
 
+    // if we have an AOF log in persistent storage, replay and recreate cache state
     std::optional<Cachelet::AOF> aof_log;
     if(aof){
         try {
@@ -369,13 +409,14 @@ int main(int argc, char* argv[]){
 
     std::cout << "Server listening on port " << port << std::endl;
 
+    // create an epoll instance watching a set of file descriptors
     epoll_event ev{};
     int epollfd = epoll_create1(0);
     if(epollfd == -1){
         perror("epoll_create1");
         return 1;
     }
-    ev.events = EPOLLIN;
+    ev.events = EPOLLIN; // register EPOLLIN to notify when a new connection is ready to be accepted
     ev.data.fd = sock;
     if(epoll_ctl(epollfd, EPOLL_CTL_ADD, sock, &ev) == -1){
         perror("epoll_ctl_add");
@@ -427,7 +468,7 @@ int main(int argc, char* argv[]){
                 // this includes EPOLLHUP -> a connection hung up, and we handle the logic for that case within this block
                 // also includes EPOLLERR -> error handling is also done within this block
                 if(flags & (EPOLLIN | EPOLLHUP | EPOLLERR)){
-                    if(!serve_client(fd, client, cache, aof_log)){
+                    if(!serve_client(fd, client, cache, aof_log, rep_log)){
                         // false return = connection closed, remove the fd
                         remove_client(epollfd, fd, fd_to_client, pending_fds);
                         continue;

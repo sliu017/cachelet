@@ -1,6 +1,7 @@
 #include "cachelet/dispatch.hpp"
 #include "cachelet/resp.hpp"
 #include "cachelet/aof.hpp"
+#include "cachelet/replog.hpp"
 
 #include <climits>
 #include <cctype> // for toupper
@@ -226,18 +227,23 @@ std::string Cachelet::dispatch(Cachelet::Cache &cache, const std::vector<std::st
     return result.reply;
 }
 
-std::string Cachelet::dispatch(Cachelet::Cache &cache, AOF& aof, const std::vector<std::string> &command) {
+std::string Cachelet::dispatch(Cache &cache, AOF *aof, RepLog &rep_log, const std::vector<std::string> &command){
     DispatchResult result = dispatch_helper(cache, command);
     if(result.modified){
         if(result.log_command != std::nullopt){
             for(const std::vector<std::string> &vec : *result.log_command){
-                aof.append_command(vec);
+                if(aof){ 
+                    aof->append_command(vec);
+                };
+                rep_log.add_to_buffer(vec);
             }
         } else {
-            aof.append_command(command);
+            if(aof){
+                aof->append_command(command);
+            }
+            rep_log.add_to_buffer(command);
         }
     }
     return result.reply;
 }
-
 
