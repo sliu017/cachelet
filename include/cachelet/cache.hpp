@@ -35,7 +35,7 @@ namespace Cachelet {
         Cache(EvictionPolicy& p, std::size_t max_entries); // constructor specifies the max number of entries it can hold
         std::optional<std::string> set(std::string const &key, std::string const &value);
         std::optional<std::string> set(std::string const &key, std::string const &value, std::chrono::steady_clock::duration const &ttl);
-        std::optional<std::string> get(std::string const &key);
+        std::optional<std::string> get(std::string const &key, bool* expired_removed = nullptr);
         bool del(std::string const &key);
         std::size_t size() const;
         

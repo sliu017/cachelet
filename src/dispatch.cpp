@@ -183,8 +183,16 @@ namespace {
         } else if(command_name == "GET"){
             if(command.size() == 2){
                 std::string key = command[1];
-                std::optional<std::string> value = cache.get(key);
+                bool expired = false;
+                std::optional<std::string> value = cache.get(key, &expired);
                 if(!value){
+                    if(expired){
+                        // the key is expired upon our get, so the cache accesses but then removes the key
+                        // must log a del command to ensure this reaches our log's state
+                        result.log_command.emplace(); // construct an empty vector inside the optional
+                        result.log_command->push_back({"DEL", key});
+                        result.modified = true;
+                    }
                     result.reply = Cachelet::resp::encode_null_bulk_string();
                 } else {
                     result.reply = Cachelet::resp::encode_bulk_string(value.value());

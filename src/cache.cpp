@@ -79,7 +79,7 @@ std::optional<std::string> Cachelet::Cache::set_helper(std::string const &key, s
 }
 
 // rewritten to align with passing in an EvictionPolicy& p
-std::optional<std::string> Cachelet::Cache::get(std::string const &key){
+std::optional<std::string> Cachelet::Cache::get(std::string const &key, bool* expired_removed){
     auto it = key_to_entry.find(key);
     if(it != key_to_entry.end()){
         if(it->second.expire_time != std::nullopt &&
@@ -87,6 +87,9 @@ std::optional<std::string> Cachelet::Cache::get(std::string const &key){
             if(role == NodeRole::Leader){
                 key_to_entry.erase(it);
                 policy.on_remove(key, Cachelet::EvictionPolicy::RemoveReason::expired);
+                if(expired_removed != nullptr){
+                    *expired_removed = true; // Leader removed the key due to being expired, signal so we can add a DEL cmd
+                }
             }
             return std::nullopt; // Followers should still return the null response to reflect expired key
         }
