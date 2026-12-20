@@ -79,6 +79,7 @@ target_sources(cache_test
         tests/unit/dispatch_test.cpp
         tests/unit/aof_test.cpp
         tests/unit/simulator_test.cpp
+        tests/unit/replog_test.cpp
         tests/unit/policies/lru_policy_test.cpp # when we begin introducing multiple tests, we will ensure our interface interacts correctly with each
         tests/unit/policies/fifo_policy_test.cpp
         tests/unit/policies/sieve_policy_test.cpp
