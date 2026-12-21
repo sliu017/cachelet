@@ -14,7 +14,7 @@
 namespace Cachelet {
     class LeaderRepState {
         private:
-        RepLog rep_log; // log of state-changing commands the leader node has received
+        RepLog replication_log; // log of state-changing commands the leader node has received
         std::string replication_id; // will be a randomly gen'd ID that represents some "instance" of the leader node
             // whenever this "instance" is regenerated, e.g. when the node restarts or when failover occurs, we regen ID
 
@@ -22,13 +22,13 @@ namespace Cachelet {
             // maps each follower's fd to its position in the leader's replog, such that writes past that position
             // have not been sent yet.
 
-        std::string generate_rep_id();
+        std::string generate_replication_id();
 
         public:
         explicit LeaderRepState(std::size_t BUFFER_SIZE_PARAM); // constructs with max buffer size
         static std::string generate_snapshot(const Cache &c); // from a cache, generate its aof in encoded byte stream form
-        RepLog& get_leader_rep_log(){
-            return rep_log;
+        RepLog& get_leader_replication_log(){
+            return replication_log;
         }
         const std::string& get_leader_rep_id() const {
             return replication_id;

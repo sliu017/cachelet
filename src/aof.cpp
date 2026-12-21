@@ -219,6 +219,8 @@ auto Cachelet::AOF::rewrite(const Cache &cache) -> RewriteResult{
     std::string output; // to be written to the temp file, essentially what we want to rewrite our AOF log to
     // later, we can periodically write output to the temp file once it exceeds 1 MB, for performance
 
+    // NOTE: this section of code is identical to replication/leaderrepstate/generate_snapshot
+    // If this logic should change, see that file as well
     cache.for_each([&](const std::string &key, const std::string &value, 
     std::optional<std::chrono::steady_clock::time_point> expire){
         if(expire && *expire <= std::chrono::steady_clock::now()){
@@ -236,6 +238,7 @@ auto Cachelet::AOF::rewrite(const Cache &cache) -> RewriteResult{
         }
         output += Cachelet::resp::encode_array(command);
     });
+    // END NOTE
 
     std::string temp_path = path + ".tmp";
     int temp_fd = open(temp_path.data(), O_WRONLY | O_CREAT | O_TRUNC, 0644); // TRUNC to ensure partly-written files don't get mixed in
