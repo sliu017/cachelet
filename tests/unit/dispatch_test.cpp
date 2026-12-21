@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "cachelet/dispatch.hpp"
 #include "cachelet/policies/lru_policy.hpp"
+#include "cachelet/replog.hpp"
 
 #include <thread>
 
@@ -232,4 +233,56 @@ TEST(DispatchTest, EmptyCommand){
 }
 
 
-
+// ----------------------------------- Replication Log -----------------------------------
+ 
+// leader: GET on an expired key erases it within the leader, so must propagate DEL to followers so that state can be aligned
+TEST(DispatchTest, ExpiredGetOnLeaderLogsDel){
+    Cachelet::LruPolicy p;
+    Cachelet::Cache cache(p);
+    Cachelet::RepLog rep_log(1024 * 1024); // 1 MB
+    std::vector<std::string> set_cmd = {"SET", "Peru", "Lima", "PX", "10"};
+    std::vector<std::string> get_cmd = {"GET", "Peru"};
+ 
+    Cachelet::dispatch(cache, nullptr, rep_log, set_cmd); // Peru->Lima, expires in 10ms
+    std::this_thread::sleep_for(15ms); // expires
+    EXPECT_EQ(Cachelet::dispatch(cache, nullptr, rep_log, get_cmd), "$-1\r\n"); // client should see a miss
+ 
+    auto [result, value] = rep_log.access_at_index(1); // should see a DEL propagated to the replication log
+    EXPECT_EQ(result, Cachelet::RepLog::AccessResult::Accessed);
+    EXPECT_EQ(value, "*2\r\n$3\r\nDEL\r\n$4\r\nPeru\r\n");
+    EXPECT_EQ(rep_log.access_at_index(2).first, Cachelet::RepLog::AccessResult::NotWritten); // nothing else logged
+}
+ 
+// nothing is logged on miss or hit (IF an expiry does not occur)
+TEST(DispatchTest, GetMissAndHitLogNothing){
+    Cachelet::LruPolicy p;
+    Cachelet::Cache cache(p);
+    Cachelet::RepLog rep_log(1024 * 1024);
+    std::vector<std::string> set_cmd = {"SET", "Chile", "Santiago"};
+    std::vector<std::string> hit_cmd = {"GET", "Chile"};
+    std::vector<std::string> miss_cmd = {"GET", "Bolivia"};
+ 
+    Cachelet::dispatch(cache, nullptr, rep_log, set_cmd);
+    EXPECT_EQ(Cachelet::dispatch(cache, nullptr, rep_log, hit_cmd), "$8\r\nSantiago\r\n");
+    EXPECT_EQ(Cachelet::dispatch(cache, nullptr, rep_log, miss_cmd), "$-1\r\n");
+ 
+    EXPECT_EQ(rep_log.access_at_index(1).first, Cachelet::RepLog::AccessResult::NotWritten); // nothing else logged
+}
+ 
+// on a follower, if the key we GET is expired, we don't erase it (as we do with leaders)
+// instead, we return null but leave it alone, in order to maintain state across followers/leaders
+TEST(DispatchTest, ExpiredGetOnFollowerLogsNothing){
+    Cachelet::LruPolicy p;
+    Cachelet::Cache cache(p);
+    (void)cache.set_node_role(Cachelet::Cache::NodeRole::Follower);
+    Cachelet::RepLog rep_log(1024 * 1024);
+    std::vector<std::string> set_cmd = {"SET", "Ecuador", "Quito", "PX", "10"};
+    std::vector<std::string> get_cmd = {"GET", "Ecuador"};
+ 
+    Cachelet::dispatch(cache, nullptr, rep_log, set_cmd);
+    std::this_thread::sleep_for(15ms);
+    EXPECT_EQ(Cachelet::dispatch(cache, nullptr, rep_log, get_cmd), "$-1\r\n");
+ 
+    EXPECT_EQ(rep_log.access_at_index(1).first, Cachelet::RepLog::AccessResult::NotWritten);
+    EXPECT_EQ(cache.size(), 1u); 
+}
