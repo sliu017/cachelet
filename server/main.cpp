@@ -4,6 +4,7 @@
 #include "cachelet/aof.hpp"
 #include "cachelet/eviction_policy.hpp"
 #include "cachelet/replog.hpp"
+#include "cachelet/replication/leaderrepstate.hpp"
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -103,7 +104,7 @@ bool handle_send(int epfd, int client_sock, Client &client){
 
 // Returns false if we encounter a fatal error, incomplete sends are now fine
 // Note that false return immediately leads to the client being removed, so if there's any pending output, we should return true
-bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<AOF> &aof, RepLog &rep_log){
+bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<AOF> &aof, LeaderRepState &leader_node){
     if(client.remove_after_send){ // generally indicates a connection that should be closed as soon as we can send its output
         client.input_buffer.clear();
         return true;
@@ -132,6 +133,61 @@ bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<A
     while(!client.input_buffer.empty()){
         // parse the bytes we just received in the buffer
         resp::ParseResult parse_result = resp::parse(client.input_buffer);
+        if(parse_result.status == resp::Status::Complete &&
+            parse_result.command.size() > 0){ // Special cases that we catch and handle ourselves without going to dispatch
+            std::string cmd_copy = parse_result.command[0];
+            to_lower_string(cmd_copy);
+
+            if(cmd_copy == "psync"){
+                // PSYNC tells the receiving node that the sending node wants to become a follower
+                if(parse_result.command.size() == 3){
+                    // Format: PSYNC rep_id offset
+                    std::string rep_id = parse_result.command[1]; 
+                    // Probably don't need to validate since an incorrect id wont match the id in the leader node anyway
+                    long long n; // where n is the offset into the replication log that has already been written
+                    std::string n_string = parse_result.command[2];
+                    try {
+                        std::size_t parsed_count = 0;
+                        long long raw_n = std::stoll(n_string, &parsed_count); // make sure we pass into a signed long long
+                        if(parsed_count != n_string.size()){
+                            std::cerr << "error reading psync offset value\n";
+                            return false;
+                        }
+                        n = raw_n;
+                    } catch (const std::invalid_argument &e){ // not convertible into a long long
+                        std::cerr << "psync offset should be an integer\n";
+                        return false;
+                    } catch(const std::out_of_range &e){ // doesnt fit into a long long
+                        std::cerr << "psync offset too large, should fit into 64-bit unsigned\n";
+                        return false;
+                    }
+                    std::size_t log_offset = leader_node.get_leader_replication_log().get_log_offset();
+                    std::string snapshot = leader_node.generate_snapshot(cache);
+                    if(n == -1){
+                        n = log_offset;
+                        // here, the follower's offset of -1 indicates it wants a full resync
+                        // so we note that the follower, after reading the snapshot,
+                        // will have reached the end of the contents of the leader's current replication log
+                    } else { // TODO later, we will implement custom offset logic, but for now we always keep it at a full resync
+                        n = log_offset;
+                    }
+                    leader_node.set_follower_fd_to_pos(client_sock, n);
+
+                    std::string response = "+FULLRESYNC " +leader_node.get_leader_rep_id() +" " +std::to_string(log_offset) +"\r\n";
+                    response += "$" +std::to_string(snapshot.size()) +"\r\n" +snapshot;
+
+                    client.output_buffer.append(response);
+                    client.input_buffer.erase(0, parse_result.bytes_consumed);
+                    continue; // continues the while(!client.input_buffer.empty()) loop
+                } else {
+                    std::cerr << "Expected 3 arguments for PSYNC, found " << parse_result.command.size() << '\n';
+                    return false;
+                }
+
+            }
+
+            // Process other commands here... (note, use cmd_copy, the mutated lowercase copy)
+        }
         if(parse_result.status == resp::Status::Error){
             client.output_buffer.append(resp::encode_error("ERR Protocol error: invalid bulk length"));
             client.remove_after_send = true;
@@ -140,7 +196,8 @@ bool serve_client(int client_sock, Client &client, Cache &cache, std::optional<A
         } else if(parse_result.status == resp::Status::Incomplete){
             break; // need to receive more bytes
         } else {
-            std::string dispatch_result = Cachelet::dispatch(cache, aof ? &*aof : nullptr, rep_log, parse_result.command);
+            std::string dispatch_result = Cachelet::dispatch(cache, aof ? &*aof : nullptr,
+                 leader_node.get_leader_replication_log(), parse_result.command);
             // add to this client's "pending" output
             client.output_buffer.append(dispatch_result);
             client.input_buffer.erase(0, parse_result.bytes_consumed);
@@ -168,11 +225,12 @@ bool set_nonblocking(int fd){
     }
 }
 
-void remove_client(int epollfd, int fd, std::unordered_map<int, Client> &fd_to_client, std::unordered_set<int> &pending_fds){
+void remove_client(int epollfd, int fd, std::unordered_map<int, Client> &fd_to_client, std::unordered_set<int> &pending_fds, LeaderRepState &leader_node){
     epoll_ctl(epollfd, EPOLL_CTL_DEL, fd, nullptr);
     close(fd);
     fd_to_client.erase(fd);
     pending_fds.erase(fd);
+    leader_node.remove_follower_fd(fd);
 }
 
 } // namespace
@@ -340,7 +398,7 @@ int main(int argc, char* argv[]){
     }
 
     std::unique_ptr<EvictionPolicy> p; // create policy pointer
-    Cachelet::RepLog rep_log(REP_LOG_BUFFER_SIZE); // create replication log object
+    Cachelet::LeaderRepState leader_node(REP_LOG_BUFFER_SIZE); // create leader node with its associated state.
 
     try {
         // we explicitly reject belady since it's an offline-only policy not to be used in production
@@ -468,9 +526,9 @@ int main(int argc, char* argv[]){
                 // this includes EPOLLHUP -> a connection hung up, and we handle the logic for that case within this block
                 // also includes EPOLLERR -> error handling is also done within this block
                 if(flags & (EPOLLIN | EPOLLHUP | EPOLLERR)){
-                    if(!serve_client(fd, client, cache, aof_log, rep_log)){
+                    if(!serve_client(fd, client, cache, aof_log, leader_node)){
                         // false return = connection closed, remove the fd
-                        remove_client(epollfd, fd, fd_to_client, pending_fds);
+                        remove_client(epollfd, fd, fd_to_client, pending_fds, leader_node);
                         continue;
                     }
                     pending_fds.insert(fd);
@@ -500,7 +558,7 @@ int main(int argc, char* argv[]){
             } 
         }
         for(int failed_fd : failed_fds){ // These are clients with active failures, so we must remove the connections entirely
-            remove_client(epollfd, failed_fd, fd_to_client, pending_fds);
+            remove_client(epollfd, failed_fd, fd_to_client, pending_fds, leader_node);
         }
         pending_fds.clear(); // we've dealt with the possible outputs from each of the candidate fds, so clear until next iteration
 

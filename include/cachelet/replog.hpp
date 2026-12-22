@@ -17,7 +17,6 @@ namespace Cachelet {
         // Must keep its commands indexed so that replicas know at what point in the log they have reached
         public:
         explicit RepLog(std::size_t BUFFER_SIZE_PARAM); // construct with max buffer size parameter
-        void add_to_buffer(const std::string &command); // add a command to the buffer
         void add_to_buffer(const std::vector<std::string> &commands); // add a vector of commands to the buffer
 
         enum class AccessResult {Trimmed, // e.g. index < total_trimmed, we have already trimmed that value
@@ -26,6 +25,9 @@ namespace Cachelet {
         std::pair<AccessResult, std::optional<std::string>> access_at_index(std::size_t index) const; 
             // handles accesses w.r.t the possibility that we've trimmed and shifted indices
 
+        std::size_t get_log_offset() const { // returns the current position of the log
+            return total_trimmed + buffer.size(); // beginning of untrimmed content + the actual number of commands held
+        }
 
         private:
         std::deque<std::string> buffer; // use a deque as it offers trimming from front and index-based lookups in O(1), need both ops

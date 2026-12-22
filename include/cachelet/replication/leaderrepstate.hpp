@@ -33,5 +33,11 @@ namespace Cachelet {
         const std::string& get_leader_rep_id() const {
             return replication_id;
         }
+        void set_follower_fd_to_pos(int follower_fd, std::size_t pos){
+            follower_fd_to_pos.emplace(follower_fd, pos);
+        }
+        void remove_follower_fd(int fd){
+            follower_fd_to_pos.erase(fd);
+        }
     };
 }
