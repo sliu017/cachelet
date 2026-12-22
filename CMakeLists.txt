@@ -27,6 +27,7 @@ add_library(cachelet
     src/dispatch.cpp
     src/aof.cpp
     src/replog.cpp
+    src/replication/leaderrepstate.cpp
     src/eviction_policy.cpp
     src/policies/lru_policy.cpp 
     src/policies/fifo_policy.cpp
@@ -80,6 +81,7 @@ target_sources(cache_test
         tests/unit/aof_test.cpp
         tests/unit/simulator_test.cpp
         tests/unit/replog_test.cpp
+        tests/unit/replication/leaderrepstate_test.cpp
         tests/unit/policies/lru_policy_test.cpp # when we begin introducing multiple tests, we will ensure our interface interacts correctly with each
         tests/unit/policies/fifo_policy_test.cpp
         tests/unit/policies/sieve_policy_test.cpp
