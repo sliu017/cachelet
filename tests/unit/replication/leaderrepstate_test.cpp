@@ -108,10 +108,13 @@ TEST(LeaderRepStateTest, SnapshotSkipsExpiredKeys){
     std::this_thread::sleep_for(20ms);
     Cachelet::LeaderRepState state(1024);
 
-    Cachelet::LruPolicy follower_p;
-    Cachelet::Cache follower(follower_p);
-    replay_snapshot(state.generate_snapshot(leader), follower);
-
-    EXPECT_EQ(follower.size(), 1u);
-    EXPECT_EQ(follower.get("Palau"), "Ngerulmud");
+    // make the assertion more explicitly check the snapshot's encoding rather than the cache state
+    // on a key that would expire anyway
+    EXPECT_EQ(state.generate_snapshot(leader), "*3\r\n"
+                                                "$3\r\n"
+                                                "SET\r\n"
+                                                "$5\r\n"
+                                                "Palau\r\n"
+                                                "$9\r\n"
+                                                "Ngerulmud\r\n");
 }
