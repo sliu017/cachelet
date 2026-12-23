@@ -7,5 +7,6 @@ benchmarks.txt
 
 /benchmarks/benchmarks
 
+/tests/integration/__pycache__
 /traces/prod
 /result

@@ -118,3 +118,24 @@ TEST(LeaderRepStateTest, SnapshotSkipsExpiredKeys){
                                                 "$9\r\n"
                                                 "Ngerulmud\r\n");
 }
+
+// ----------------------------------- Follower Positions -----------------------------------
+
+// catches a previous bug where moving the up follower position would not overwrite the old one
+TEST(LeaderRepStateTest, SettingFollowerPositionOverwrites){
+    Cachelet::LeaderRepState state(1024);
+    state.set_follower_fd_to_pos(7, 1);
+    state.set_follower_fd_to_pos(7, 5); 
+    EXPECT_EQ(state.get_follower_fd_to_pos_map().size(), 1u);
+    EXPECT_EQ(state.get_follower_fd_to_pos_map().at(7), 5u);
+}
+
+TEST(LeaderRepStateTest, RemoveFollower){
+    Cachelet::LeaderRepState state(1024);
+    state.set_follower_fd_to_pos(7, 1);
+    state.set_follower_fd_to_pos(8, 2);
+    state.remove_follower_fd(7);
+    state.remove_follower_fd(99); // 99 is not a follower and this should do nothing
+    EXPECT_EQ(state.get_follower_fd_to_pos_map().size(), 1u);
+    EXPECT_EQ(state.get_follower_fd_to_pos_map().at(8), 2u);
+}
