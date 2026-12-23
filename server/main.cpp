@@ -545,7 +545,32 @@ int main(int argc, char* argv[]){
                 return 1;
             }
         }
+
         std::unordered_set<int> failed_fds;
+
+        // send all received writes to the followers of the leader node
+        for(const auto &[fd, pos] : leader_node.get_follower_fd_to_pos_map()){
+            RepLog &log = leader_node.get_leader_replication_log();
+            std::string to_follower;
+            for(std::size_t i = pos; i <= log.get_log_offset(); i++){
+                std::pair<RepLog::AccessResult, std::optional<std::string>> access = log.access_at_index(i);
+                if(access.first == RepLog::AccessResult::Accessed){
+                    to_follower += *access.second;
+                } else if(access.first == RepLog::AccessResult::Trimmed){
+                    // already trimmed the position that the follower is at so the follower should just restart replication
+                    // signal this via closing the connection, the follower will see that and understand it should reconnect/resync
+                    failed_fds.insert(fd);
+                    break;
+                } else if(access.first == RepLog::AccessResult::NotWritten){
+                    // follower has replicated all and its noted position has moved past the leader's log
+                    // then we just set the position the follower has reached to the end of the leader's log
+                    leader_node.set_follower_fd_to_pos(fd, log.get_log_offset());
+                }
+            }
+            fd_to_client[fd].output_buffer.append(to_follower);
+            pending_fds.insert(fd);
+        }
+
         for(int fd : pending_fds){
             if(fd_to_client.find(fd) != fd_to_client.end()){
                 if(!handle_send(epollfd, fd, fd_to_client[fd])){

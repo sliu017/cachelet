@@ -11,15 +11,6 @@ Cachelet::RepLog::RepLog(std::size_t BUFFER_SIZE_PARAM) :
 
 }
 
-void Cachelet::RepLog::add_to_buffer(const std::string &command){
-    std::string encoded = resp::encode_bulk_string(command);
-    buffer.push_back(encoded); 
-    current_bytes_used += encoded.size();
-    if(current_bytes_used > BUFFER_SIZE){ // if we exceeded our buffer capacity, start trimming from the front until met
-        trim();
-    }
-}
-
 // vector overload
 void Cachelet::RepLog::add_to_buffer(const std::vector<std::string> &commands){
     std::string encoded = resp::encode_array(commands);
@@ -30,7 +21,7 @@ void Cachelet::RepLog::add_to_buffer(const std::vector<std::string> &commands){
     }
 }
 
-std::pair<Cachelet::RepLog::AccessResult, std::optional<std::string>>  Cachelet::RepLog::access_at_index(std::size_t index) const {
+std::pair<Cachelet::RepLog::AccessResult, std::optional<std::string>> Cachelet::RepLog::access_at_index(std::size_t index) const {
     if(index < total_trimmed){
         return std::pair{Cachelet::RepLog::AccessResult::Trimmed, std::nullopt};
     } else if((index - total_trimmed) >= buffer.size()){
