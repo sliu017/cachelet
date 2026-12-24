@@ -7,8 +7,9 @@
 namespace Cachelet {
     class FollowerRepState {
         public:
-        enum class Status { WaitingHeader, LoadingSnapshot, Streaming };
-            // is the node waiting to receive the header, loading the snapshot's writes, or streaming from the leader?
+        enum class Status { WaitingHeader, WaitingLength, LoadingSnapshot, Streaming };
+            // is the node waiting to receive the header, waiting to get the byte stream length, 
+            // loading the snapshot's writes, or streaming from the leader?
 
         std::string get_rep_id() const{
             return rep_id;
