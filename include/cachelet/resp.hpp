@@ -5,6 +5,7 @@
 #include <ostream>
 #include <string>
 #include <vector>
+#include <string_view>
 
 namespace Cachelet {
     namespace resp {
@@ -22,7 +23,7 @@ namespace Cachelet {
             std::size_t bytes_consumed = 0;
             std::vector<std::string> command;
         };
-        ParseResult parse(const std::string &input);
+        ParseResult parse(std::string_view input);
         std::string encode_simple_string(const std::string &response);
         std::string encode_error(const std::string &response);
         std::string encode_integer(std::int64_t response);

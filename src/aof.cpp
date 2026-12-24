@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <string_view>
 
 
 using namespace std::chrono_literals;
@@ -181,17 +182,13 @@ void Cachelet::replay(const std::string &path, Cachelet::Cache &cache){
     }
     size_t original_size = contents.size();
     size_t valid_bytes = 0; // we might have some invalid bytes in the file, so we should clean it up here
-    while(true){
-        if(contents.empty()){
-            break;
-        }
-        Cachelet::resp::ParseResult result = Cachelet::resp::parse(contents);
-        
+    while(valid_bytes < contents.size()){
+        Cachelet::resp::ParseResult result = Cachelet::resp::parse(std::string_view(contents).substr(valid_bytes));
+                
         if(result.status == Cachelet::resp::Status::Complete){
             dispatch(cache, result.command);
             replayed_command_count++;
             valid_bytes += result.bytes_consumed;
-            contents.erase(0, result.bytes_consumed); // TODO time sink, optimize later
             continue;
         } else if(result.status == Cachelet::resp::Status::Incomplete){
             // stop at the first incomplete command and remove it so it doesnt affect later commands

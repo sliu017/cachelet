@@ -4,12 +4,13 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <string_view>
 
 // such that there is no naming conflict with the method header, but we can use the namespace properties
 // while writing the method
 namespace Cachelet::resp {
 
-Cachelet::resp::ParseResult parse(const std::string &input){
+Cachelet::resp::ParseResult parse(std::string_view input){
     // Should return the following in the struct:
     /*
         - some status: Complete, Incomplete, Error
@@ -191,7 +192,7 @@ Cachelet::resp::ParseResult parse(const std::string &input){
         // Ensure the token of promised size is in the rest of the input
         // NOTE: must include the +2 to capture the \r\n [2 bytes]
         if(current_index + this_token_size + 2 <= input.size()){
-            std::string token = input.substr(current_index, this_token_size);
+            std::string token(current_index, this_token_size);
             command.push_back(token);
         } else {
             // token of promised size not fully present
